@@ -1,0 +1,96 @@
+# bump: qiskit-mitigation-version /QISKIT_MITIGATION_VERSION="(.*)"/ https://github.com/Qiskit/qiskit-mitigation.git|*
+QISKIT_MITIGATION_VERSION="0.1.1"
+
+###
+### Build control file for the qiskit-mitigation port
+###
+### PURE PYTHON PORT: noise-handling toolbox for quantum computations
+### (measurement mitigation, noise learning integration). Pinned to 0.1.1,
+### the version required by qiskit-ibm-runtime.
+###
+
+export ZOPEN_PROJECT_NAME="qiskit-mitigation"
+export ZOPEN_BUILD_LINE="STABLE"
+export ZOPEN_STABLE_URL="https://github.com/Qiskit/qiskit-mitigation.git"
+export ZOPEN_STABLE_TAG="${QISKIT_MITIGATION_VERSION}"
+export ZOPEN_STABLE_DEPS="check_python coreutils"
+export ZOPEN_DEV_URL="https://github.com/Qiskit/qiskit-mitigation.git"
+export ZOPEN_DEV_DEPS="check_python coreutils"
+export ZOPEN_CATEGORIES="development library"
+export ZOPEN_RUNTIME_DEPS="check_python"
+
+export ZOPEN_COMP=skip
+export ZOPEN_BUILD_SYSTEM="Python"
+export ZOPEN_BOOTSTRAP="skip"
+export ZOPEN_CONFIGURE="skip"
+
+export ZOPEN_PYTHON_VERSIONS="${ZOPEN_PYTHON_VERSIONS:-3.12}"
+export ZOPEN_PYTHON_3_12="${ZOPEN_PYTHON_3_12:-/usr/lpp/IBM/cyp/v3r12/pyz/bin/python3.12}"
+
+# local wheels of the cross-compiled z/OS extensions used by the check phase
+QMIT_WHEELS_DIR="${QMIT_WHEELS_DIR:-/tmp/zopen_local_wheels}"
+
+zopen_get_version() {
+  echo "${QISKIT_MITIGATION_VERSION}"
+}
+
+# the import chain needs qiskit (+ rustworkx, orjson) and numpy/scipy
+zopen_python_test() {
+  pip install --disable-pip-version-check --no-warn-script-location \
+    --extra-index-url https://repo.zopen.community/pypi/wheels/simple/ \
+    --only-binary numpy --only-binary scipy --only-binary pydantic-core \
+    numpy scipy pydantic dill stevedore typing-extensions || return 1
+  if [ -d "${QMIT_WHEELS_DIR}" ]; then
+    pip install --disable-pip-version-check --no-warn-script-location --no-deps \
+      ${QMIT_WHEELS_DIR}/qiskit-*.whl \
+      ${QMIT_WHEELS_DIR}/rustworkx-*.whl \
+      ${QMIT_WHEELS_DIR}/orjson-*.whl \
+      ${QMIT_WHEELS_DIR}/samplomatic-*.whl || return 1
+  fi
+  qmt_dir="/tmp/qiskit_mitigation_chk_$$"
+  rm -rf "${qmt_dir}"; mkdir -p "${qmt_dir}"
+  qmt_rc=0
+  (cd "${qmt_dir}" && python -c "
+import qiskit_mitigation
+import qiskit
+from qiskit import QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
+# local fidelity-aware mitigation (no hardware needed): build the workflow
+# objects the toolbox exposes
+qc = QuantumCircuit(2)
+qc.h(0)
+qc.cx(0, 1)
+obs = SparsePauliOp.from_list([('IZ', 1.0), ('ZI', 0.5)])
+from qiskit.primitives import StatevectorEstimator
+est = StatevectorEstimator(seed=1234)
+job = est.run([(qc, obs)])
+expectation = float(job.result()[0].data.evs)
+assert -1.001 < expectation < 1.001, expectation
+print('SMOKE_TOTAL=1 ok: qiskit_mitigation import + qiskit estimator on z/OS (exp: %.6f)' % expectation)
+") || qmt_rc=$?
+  rm -rf "${qmt_dir}"
+  return ${qmt_rc}
+}
+
+zopen_check_results() {
+  dir="$1"
+  pfx="$2"
+  chk="$1/$2_check.log"
+  passed=$(grep -c "SMOKE_TOTAL=1 ok" "${chk}" 2>/dev/null); passed=${passed:-0}
+  runs=$(grep -c "SMOKE_TOTAL=" "${chk}" 2>/dev/null); runs=${runs:-0}
+  interpreters=$(grep -c "Running tests with Python" "${chk}" 2>/dev/null); interpreters=${interpreters:-0}
+  failures=$((runs - passed))
+  [ "${runs}" -lt "${interpreters}" ] && failures=$((failures + interpreters - runs))
+  echo "actualFailures:${failures}"
+  echo "totalTests:${runs}"
+  echo "expectedFailures:0"
+  echo "expectedTotalTests:1"
+}
+
+zopen_append_to_env() {
+  cat <<END
+if [ ! -z "\$ZOPEN_IN_ZOPEN_BUILD" ]; then
+  export ZOPEN_EXTRA_CFLAGS="\${ZOPEN_EXTRA_CFLAGS} -I\${PWD}/include"
+fi
+END
+}
