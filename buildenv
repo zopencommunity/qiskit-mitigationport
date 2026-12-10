@@ -1,5 +1,5 @@
 # bump: qiskit-mitigation-version /QISKIT_MITIGATION_VERSION="(.*)"/ https://github.com/Qiskit/qiskit-mitigation.git|*
-QISKIT_MITIGATION_VERSION="0.1.1"
+QISKIT_MITIGATION_VERSION="0.2.0"
 
 ###
 ### Build control file for the qiskit-mitigation port
